@@ -668,11 +668,6 @@ a.view-all:hover {
 .side-foot :global(.chip-lang:active) {
 	scale: 0.97;
 }
-:global(.menu-sep) {
-	height: 1px;
-	margin: 4px 6px;
-	background: var(--line-soft);
-}
 :global(.code) {
 	display: inline-grid;
 	place-items: center;

@@ -707,6 +707,8 @@ export const note = pgTable(
 		sentence: text("sentence"),
 		marked: text("marked"),
 		markedAt: integer("marked_at").array(),
+		/** Other ways to keep a collected phrase (the words alone, the pattern they are used in), offered to choose from. */
+		scopes: text("scopes").array(),
 		was: text("was"),
 		fsrs: jsonb("fsrs").notNull(),
 		due: at("due").notNull(),

@@ -7,6 +7,7 @@ import { around, faceAt, noteFaces } from "#lib/review/faces.ts";
 import type { RatingName } from "#lib/review/types.ts";
 import { db } from "#lib/server/db/index.ts";
 import { note, piece, reading, reviewLog } from "#lib/server/db/schema.ts";
+import { otherScopes } from "#lib/server/notebook/collect.ts";
 import { availableAt, LEARN_AHEAD_MS, newCard, preview, queueKind, rate, type StoredCard } from "#lib/server/review/scheduler.ts";
 import { credit, queueEmpty, type WeekLearner, zoneOf } from "#lib/server/week/days.ts";
 import { dayDelta, localDay } from "#lib/time/local-day.ts";
@@ -82,6 +83,8 @@ export type Collected = {
 	/** Where each piece of `marked` begins in `sentence`. */
 	markedAt?: number[];
 	sentence: string;
+	/** Other ways to keep it, offered beside it. */
+	scopes?: string[];
 };
 /** A passage pasted to collect from, kept before anything is highlighted in it. */
 export async function addReading(userId: string, text: string, language: string, place?: string): Promise<string> {
@@ -113,6 +116,7 @@ export async function readingOf(userId: string, id: string): Promise<{ id: strin
 			marked: note.marked,
 			markedAt: note.markedAt,
 			sentence: note.sentence,
+			scopes: note.scopes,
 		})
 		.from(note)
 		.where(and(eq(note.readingId, id), eq(note.userId, userId), isNull(note.deletedAt)))
@@ -125,6 +129,7 @@ export async function readingOf(userId: string, id: string): Promise<{ id: strin
 		marked: n.marked ?? n.phrase,
 		markedAt: n.markedAt ?? undefined,
 		sentence: n.sentence ?? "",
+		scopes: otherScopes(n.phrase, n.scopes ?? []),
 	}));
 	return { ...r, kept };
 }
@@ -185,6 +190,7 @@ export async function fileCollected(
 					sentence: it.sentence || null,
 					marked: it.marked,
 					markedAt: it.markedAt ?? null,
+					scopes: it.scopes?.length ? it.scopes : null,
 					fsrs: card,
 					due: new Date(card.dueAt),
 				})
@@ -211,6 +217,40 @@ export async function fileCollected(
 }
 
 const mine = (userId: string, id: string) => and(eq(note.id, id), eq(note.userId, userId), isNull(note.deletedAt));
+
+/**
+ * A collected entry filled in again, as another of the ways offered to keep it or as it was: what it says changes, where
+ * it was read and its review stay, and the way it was kept before is offered in turn. Null when it is no longer kept.
+ */
+export async function refileCollected(
+	u: Learner,
+	r: { id: string; tutorLanguage: string },
+	id: string,
+	it: Omit<Collected, "marked" | "markedAt" | "sentence">,
+): Promise<{ scopes: string[] } | null> {
+	return db.transaction(async (tx) => {
+		const [was] = await tx
+			.select({ phrase: note.phrase, scopes: note.scopes })
+			.from(note)
+			.where(and(mine(u.id, id), eq(note.readingId, r.id), eq(note.kind, "collected")))
+			.for("update");
+		if (!was) return null;
+		const scopes = otherScopes(it.phrase, [was.phrase, ...(was.scopes ?? []), ...(it.scopes ?? [])]);
+		await tx
+			.update(note)
+			.set({
+				phrase: it.phrase,
+				meaning: it.meaning,
+				meaningLanguage: r.tutorLanguage,
+				register: it.register,
+				why: it.why || null,
+				examples: it.example ? [{ t: it.example, ...(it.span ? { span: it.span, at: it.at } : {}) }] : [],
+				scopes: scopes.length ? scopes : null,
+			})
+			.where(eq(note.id, id));
+		return { scopes };
+	});
+}
 
 type Row = typeof note.$inferSelect & { title: string | null };
 const columns = { n: note, title: piece.title };

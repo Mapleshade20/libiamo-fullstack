@@ -1,15 +1,19 @@
 <script lang="ts">
+import Check from "@lucide/svelte/icons/check";
+import RotateCw from "@lucide/svelte/icons/rotate-cw";
 import X from "@lucide/svelte/icons/x";
 import { onDestroy, onMount, tick } from "svelte";
 import { fly, slide } from "svelte/transition";
 import { app } from "#lib/account/app.svelte.ts";
+import FloatingPanel from "#lib/components/common/FloatingPanel.svelte";
 import LimitNotice from "#lib/components/common/LimitNotice.svelte";
 import { reducedMotion } from "#lib/components/common/motion.ts";
+import { tip } from "#lib/components/common/tip.ts";
 import FocusBar from "#lib/components/shell/FocusBar.svelte";
 import { toast } from "#lib/components/shell/toast.svelte.ts";
 import { captureTourState } from "#lib/components/tour/lifetime.ts";
 import { keepCollected, sandboxed, tourReading } from "#lib/components/tour/sandbox.svelte.ts";
-import Button from "#lib/components/ui/button/button.svelte";
+import Button, { buttonVariants } from "#lib/components/ui/button/button.svelte";
 import { isAppLang } from "#lib/constants.ts";
 import { loadLang, t } from "#lib/i18n/index.svelte.ts";
 import { htmlLang } from "#lib/i18n/langs.ts";
@@ -62,8 +66,12 @@ const REG: Record<string, string> = {
 const passage = SETUP?.passage ?? "";
 const segs = [...new Intl.Segmenter(SETUP?.lang ?? "en", { granularity: "word" }).segment(passage)];
 const SENTENCES = [...new Intl.Segmenter(SETUP?.lang ?? "en", { granularity: "sentence" }).segment(passage)];
-type Item = { phrase: string; meaning: string; why: string; register: string; example: string };
-/** `id`: the notebook entry its phrase is kept as. `earlier`: kept before this visit. */
+/** `scopes`: the other ways it can be kept, offered under ↻. */
+type Item = { phrase: string; meaning: string; why: string; register: string; example: string; scopes?: string[] };
+/**
+ * `id`: the notebook entry its phrase is kept as. `earlier`: kept before this visit. `redo`: what it is being filled in
+ * again as (what it says stays until the new words come).
+ */
 type Mark = {
 	n: number;
 	a: number;
@@ -73,6 +81,7 @@ type Mark = {
 	earlier?: boolean;
 	busy: boolean;
 	failed: boolean;
+	redo?: string;
 	thread: { q: string; a: string | null }[];
 };
 let nextN = 1;
@@ -94,7 +103,7 @@ function markedBefore(): Mark[] {
 		if (at < 0 || (k.sentence && at + k.marked.length > from + k.sentence.length)) continue;
 		const [a, b] = [segAt(at), segAt(at + k.marked.length - 1)];
 		if (a < 0 || b < 0 || out.some((m) => m.b >= a && m.a <= b)) continue;
-		const data = { phrase: k.phrase, meaning: k.meaning, why: k.why, register: k.register, example: k.example };
+		const data = { phrase: k.phrase, meaning: k.meaning, why: k.why, register: k.register, example: k.example, scopes: k.scopes };
 		out.push({ n: nextN++, a, b, data, id: k.id, earlier: true, busy: false, failed: false, thread: [] });
 	}
 	return out;
@@ -192,7 +201,7 @@ async function fill() {
 			const it = got.items?.find((x) => x.n === s.n);
 			const m = marks.find((x) => x.n === s.n);
 			// A mark changed or undone while its call was out is filled by the next call, not by this one.
-			if (!m || m.a !== s.a || m.b !== s.b) {
+			if (!m) {
 				stale.push(it?.id);
 				continue;
 			}
@@ -206,17 +215,55 @@ async function fill() {
 		if (!active()) return;
 		// No key, or a refused one, is said once, above the kept phrases; a failed call is said on each phrase it left empty.
 		const k = stopOf(e);
-		if (k !== "error") stopped = k;
+		if (k !== "error" && todo.some((m) => marks.includes(m))) {
+			stopped = { kind: k, relevant: () => todo.some((m) => marks.includes(m) && m.failed), retry };
+		}
 		for (const m of todo) {
 			m.busy = false;
 			m.failed = true;
 		}
 	}
-	for (const m of marks) if (!m.data && !m.failed) m.busy = false;
 	store();
-	if (marks.some((m) => !m.data && !m.failed && !m.busy)) queueFill();
 }
-let stopped = $state<"nokey" | "refused" | null>(null);
+let stopped = $state<{ kind: "nokey" | "refused"; relevant: () => boolean; retry?: () => void } | null>(null);
+/* Kept another of the ways offered, or explained again as it is: the entry is filled in again where it is (its review
+   stays), each time a fresh reply. What it said stays if that fails. */
+let redos = 0;
+let scopeOpen = $state<number | null>(null);
+async function redo(m: Mark, keep: string) {
+	scopeOpen = null;
+	const current = () => active() && marks.includes(m);
+	if (!current() || !m.data || !m.id || m.redo) return;
+	m.redo = keep;
+	try {
+		needKey();
+		stopped = null;
+		const r = await fetch("/api/collect/explain", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				...SETUP,
+				readingId,
+				highlights: [{ n: m.n, text: textOf(m), ...sentenceOf(m), id: m.id, keep }],
+				retry: retries + ++redos,
+			}),
+		});
+		const got = await answered<{ items: (Item & { n: number })[] }>(r);
+		if (!current()) return;
+		const it = got.items?.find((x) => x.n === m.n);
+		if (!it) throw new Error("not filled in");
+		if (it.phrase !== m.data.phrase) m.thread = [];
+		m.data = it;
+	} catch (e) {
+		if (!current()) return;
+		const k = stopOf(e);
+		if (k !== "error") stopped = { kind: k, relevant: current, retry: () => redo(m, keep) };
+		else toast(tx("colFailed"));
+	} finally {
+		m.redo = undefined;
+	}
+	store();
+}
 function retry() {
 	retries++;
 	for (const m of marks) m.failed = false;
@@ -234,13 +281,15 @@ function addRange(a: number, b: number) {
 		a = Math.min(a, m.a);
 		b = Math.max(b, m.b);
 	}
-	const keep = touching[0];
-	const replaced = touching.map((m) => m.id);
-	marks = marks.filter((m) => !touching.includes(m) || m === keep);
-	if (keep) Object.assign(keep, { a, b, data: null, id: undefined, earlier: false, busy: false, failed: false });
-	else marks.push({ n: nextN++, a, b, data: null, busy: false, failed: false, thread: [] });
-	forget(replaced);
-	openN = keep?.n ?? nextN - 1;
+	if (touching.length === 1 && touching[0].a === a && touching[0].b === b) {
+		openN = touching[0].n;
+		return;
+	}
+	// A changed highlight is a new mark: an in-flight fill, redo or question belongs only to the old one.
+	const n = nextN++;
+	marks = [...marks.filter((m) => !touching.includes(m)), { n, a, b, data: null, busy: false, failed: false, thread: [] }];
+	forget(touching.map((m) => m.id));
+	openN = n;
 	queueFill();
 }
 let drag: { from: number; to: number; x: number; y: number; moved: boolean; touch: boolean } | null = null;
@@ -288,20 +337,22 @@ async function askAbout(m: Mark, q: string) {
 	if (!m.data) return;
 	m.thread.push({ q, a: null });
 	const turn = m.thread[m.thread.length - 1];
+	const current = () => active() && marks.includes(m) && m.thread.includes(turn);
 	openN = m.n;
 	try {
 		needKey();
+		stopped = null;
 		const r = await fetch("/api/collect/ask", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ ...SETUP, readingId, phrase: m.data.phrase, history: m.thread.filter((x) => x.a !== null), question: q }),
 		}).then((x) => answered<{ answer?: string }>(x));
-		if (!active()) return;
+		if (!current()) return;
 		turn.a = r.answer ?? tx("colFailed");
 	} catch (e) {
+		if (!current()) return;
 		const k = stopOf(e);
-		if (k !== "error") stopped = k;
-		if (!active()) return;
+		if (k !== "error") stopped = { kind: k, relevant: current };
 		turn.a = tx("colFailed");
 	}
 	await tick();
@@ -361,8 +412,8 @@ const cls = (i: number) => {
 					<h2 id="kept-h">{ui("colKeptTitle")}</h2>
 					<span>{sorted.length ? ui("colKept", { n: sorted.length }) : ""}</span>
 				</div>
-				{#if stopped}
-					<div class="stop" transition:slide={{ duration: 250 }}><LimitNotice kind={stopped} tx={ui} lang={UI} onretry={retry} /></div>
+				{#if stopped?.relevant()}
+					<div class="stop" transition:slide={{ duration: 250 }}><LimitNotice kind={stopped.kind} tx={ui} lang={UI} onretry={stopped.retry} /></div>
 				{/if}
 				<div class="items">
 					{#each sorted as m (m.n)}
@@ -378,7 +429,42 @@ const cls = (i: number) => {
 							}}
 						>
 							<div class="item-top">
-								<span class="phrase" lang={SETUP.lang}>{m.data?.phrase ?? textOf(m)}</span>
+								<span class="phrase" lang={SETUP.lang}>{m.redo ?? m.data?.phrase ?? textOf(m)}</span>
+								{#if m.data && m.id && !m.redo && !sandboxed()}
+									{@const data = m.data}
+									<FloatingPanel
+										bind:open={() => scopeOpen === m.n, (o) => (scopeOpen = o ? m.n : null)}
+										label={ui("colScope")}
+										role="menu"
+										plainTrigger
+										triggerClass={buttonVariants({ variant: "ghost", size: "icon-sm", class: "-mt-1 text-muted-foreground" })}
+										class="w-auto min-w-48"
+									>
+										{#snippet trigger()}
+											<span class="grid size-full place-items-center" use:tip={ui("colScope")}><RotateCw aria-hidden="true" /></span>
+										{/snippet}
+										{#each [data.phrase, ...(data.scopes ?? [])] as scope, i (scope)}
+											<button
+												type="button"
+												class="floating-menu-item"
+												role="menuitemradio"
+												aria-checked={i === 0}
+												lang={SETUP.lang}
+												onclick={() => {
+													if (i > 0) redo(m, scope);
+													else scopeOpen = null;
+												}}
+											>
+												<span class="min-w-0 flex-1 font-serif">{scope}</span>
+												<Check class="size-4 shrink-0 {i === 0 ? "" : "invisible"}" aria-hidden="true" />
+											</button>
+										{/each}
+										<div class="menu-sep"></div>
+										<button type="button" class="floating-menu-item" role="menuitem" onclick={() => redo(m, data.phrase)}>
+											<RotateCw class="size-4 text-muted-foreground" aria-hidden="true" />{ui("colAgain")}
+										</button>
+									</FloatingPanel>
+								{/if}
 								<Button
 									variant="ghost"
 									size="icon-sm"
@@ -390,7 +476,7 @@ const cls = (i: number) => {
 								>
 							</div>
 							<div class="said" lang={htmlLang(LANG)}>
-								{#if !m.data}
+								{#if !m.data || m.redo}
 									{#if m.failed}
 										<p class="why">{tx("colFailed")} <button type="button" class="text-link" onclick={retry}>{tx("colRetry")}</button></p>
 									{:else}
