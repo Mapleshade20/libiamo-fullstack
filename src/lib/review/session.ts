@@ -1,4 +1,5 @@
 import type { Outcome } from "#lib/notebook/types.ts";
+import type { Face } from "./faces.ts";
 import type { QueueKind, RatingName } from "./types.ts";
 
 /*
@@ -9,7 +10,7 @@ import type { QueueKind, RatingName } from "./types.ts";
  */
 export type { RatingName as Rating } from "./types.ts";
 export { RATINGS } from "./types.ts";
-export type Card = { queue: QueueKind; outcomes: Record<RatingName, Outcome>; dueIn?: number };
+export type Card = { face: Face; queue: QueueKind; outcomes: Record<RatingName, Outcome>; dueIn?: number };
 export type Item<C extends Card> = { card: C; queue: QueueKind; due: number; outcomes: Record<RatingName, Outcome>; ratings: RatingName[] };
 
 export function createSitting<C extends Card>(cards: C[], now = () => Date.now()) {
@@ -65,7 +66,8 @@ export function createSitting<C extends Card>(cards: C[], now = () => Date.now()
 			return it;
 		},
 		/** The server's word on a rated card: where it is, and what rating it next does. */
-		settle(it: Item<C>, s: { queue: QueueKind; outcomes: Record<RatingName, Outcome> }) {
+		settle(it: Item<C>, s: { queue: QueueKind; outcomes: Record<RatingName, Outcome>; nextFace?: Face }) {
+			if (s.nextFace) it.card = { ...it.card, face: s.nextFace };
 			it.outcomes = s.outcomes;
 			pending.delete(it);
 			for (const list of [main, learning, done]) {

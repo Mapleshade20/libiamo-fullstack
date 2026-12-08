@@ -1,6 +1,6 @@
 import { app } from "#lib/account/app.svelte.ts";
-import type { Note, ReviewCard } from "#lib/notebook/types.ts";
-import { noteFaces } from "#lib/review/faces.ts";
+import type { Example, Note, ReviewCard } from "#lib/notebook/types.ts";
+import { faceAt, noteFaces } from "#lib/review/faces.ts";
 import type { RatingName } from "#lib/review/types.ts";
 import { today } from "#lib/time/clock.svelte.ts";
 import { addDays, weekStartOf } from "#lib/time/local-day.ts";
@@ -24,8 +24,7 @@ export type Collected = {
 	phrase: string;
 	meaning: string;
 	register?: string;
-	examples?: string[];
-	example?: string;
+	examples?: Example[];
 	why?: string;
 	lang: string;
 	at: number;
@@ -102,34 +101,24 @@ export function rateTourCard(id: string, rating: RatingName) {
 	const s = the();
 	const state = rateTourReview(s.reviews[id] ?? freshReview(), rating);
 	s.reviews[id] = state;
-	return { queue: state.done ? ("review" as const) : ("learning" as const), outcomes: tourOutcomes(state) };
+	return {
+		queue: state.done ? ("review" as const) : ("learning" as const),
+		outcomes: tourOutcomes(state),
+		nextFace: state.done ? undefined : tourDeck().find((c) => c.id === id)?.face,
+	};
 }
-/** The sandbox's review cards: each phrase it collected, asked in the sentence it was read in. */
+/** The sandbox uses the same next face as its notebook preview. */
 export function tourDeck(): ReviewCard[] {
-	const edits = box?.edits ?? {};
-	return (box?.collected ?? [])
-		.filter((c) => c.lang === app.lang && c.sentence && c.marked && c.sentence.includes(c.marked))
-		.map((c): ReviewCard => {
-			const id = collectedId(c);
-			const state = box?.reviews[id] ?? freshReview();
-			return {
-				id,
-				kind: "collected",
-				where: "",
-				text: c.sentence as string,
-				answer: c.marked as string,
-				cue: edits[id]?.gloss ?? c.meaning,
-				phrase: edits[id]?.phrase ?? c.phrase,
-				queue: state.queue,
-				outcomes: tourOutcomes(state),
-			};
-		})
-		.filter((c) => !edits[c.id]?.deleted && !box?.reviews[c.id]?.done);
+	return tourNotebook().flatMap((n) => {
+		if (n.from !== "collected" || !n.due || !n.card) return [];
+		const state = box?.reviews[n.id] ?? freshReview();
+		return [{ id: n.id, kind: n.from, where: n.where, phrase: n.phrase, face: n.card, queue: state.queue, outcomes: tourOutcomes(state) }];
+	});
 }
 /** The sandbox's notebook: the phrases it collected, then the entries of the pieces it finished. */
 export function tourNotebook(): Note[] {
 	const edits = box?.edits ?? {};
-	const deck = tourDeck();
+
 	const read = (box?.collected ?? [])
 		.filter((c) => c.lang === app.lang)
 		.toReversed()
@@ -143,10 +132,10 @@ export function tourNotebook(): Note[] {
 				due: !box?.reviews[id]?.done,
 				gloss: c.meaning,
 				register: c.register as Note["register"],
-				examples: (c.examples ?? (c.example ? [c.example] : [])).map((t) => ({ t })),
+				examples: c.examples,
 				sentence: c.sentence,
 				marked: c.marked,
-				card: deck.find((d) => d.id === id),
+				reps: box?.reviews[id]?.reps ?? 0,
 			};
 		});
 	const own = tourPieces()
@@ -172,7 +161,7 @@ export function tourNotebook(): Note[] {
 	return [...read, ...own]
 		.filter((n) => !edits[n.id]?.deleted)
 		.map((n) => ({ ...n, ...edits[n.id] }))
-		.map((n) => ({ ...n, card: (edits[n.id] && noteFaces({ ...n, kind: n.from })[0]) || n.card || noteFaces({ ...n, kind: n.from })[0] }));
+		.map((n) => ({ ...n, card: faceAt(noteFaces({ ...n, kind: n.from }), n.reps) }));
 }
 export function editTourNote(id: string, edit: NoteEdit) {
 	const s = the();

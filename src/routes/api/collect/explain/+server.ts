@@ -1,6 +1,8 @@
 import { error } from "@sveltejs/kit";
 import { z } from "zod";
 import { LEARNABLE } from "#lib/constants.ts";
+import { storedSource } from "#lib/notebook/source.ts";
+import { COLLECT_EXAMPLES } from "#lib/notebook/types.ts";
 import { collectCaller, collectSetup } from "#lib/server/collect.ts";
 import { learner } from "#lib/server/guard.ts";
 import { type Answer, keptAlive } from "#lib/server/kept-alive.ts";
@@ -10,6 +12,14 @@ import { fileCollected, readingFor, refileCollected } from "#lib/server/notebook
 
 /** A highlight in its sentence, and where in it it begins. `id`: the entry it is kept as, filled in again (as `keep`). */
 type Marked = Highlight & { sentence: string; at?: number; id?: string };
+const Redo = z.object({
+	id: z.guid(),
+	keep: z.string().trim().min(1).max(120),
+	existing: z
+		.array(z.string().max(1000))
+		.max(COLLECT_EXAMPLES - 1)
+		.optional(),
+});
 
 /* Fills in what the learner highlighted in something they read, and keeps each phrase in their notebook at once: the
    reading is kept with the first (its id comes back for the next), every phrase as an entry (their ids come back, so
@@ -20,14 +30,18 @@ export async function POST({ request }) {
 	const b = await request.json();
 	const hs: Marked[] = (Array.isArray(b.highlights) ? b.highlights : [])
 		.slice(0, 12)
-		.map((h: { n: unknown; text: unknown; sentence?: unknown; at?: unknown; id?: unknown; keep?: unknown }) => ({
-			n: Number(h.n),
-			text: String(h.text ?? "").slice(0, 200),
-			sentence: String(h.sentence ?? "").slice(0, 1000),
-			at: Number.isInteger(h.at) && (h.at as number) >= 0 ? (h.at as number) : undefined,
-			id: z.guid().safeParse(h.id).data,
-			keep: typeof h.keep === "string" && h.keep.trim() ? h.keep.trim().slice(0, 120) : undefined,
-		}));
+		.map((h: { n: unknown; text: unknown; sentence?: unknown; at?: unknown; id?: unknown; keep?: unknown; existing?: unknown }) => {
+			if (!h || typeof h !== "object") error(400, "invalid highlight");
+			const text = String(h.text ?? "").slice(0, 200);
+			const redo = h.id !== undefined || h.keep !== undefined || h.existing !== undefined ? Redo.safeParse(h) : null;
+			if (redo && !redo.success) error(400, "invalid highlight redo");
+			return {
+				n: Number(h.n),
+				text,
+				...storedSource(String(h.sentence ?? ""), text, Number.isInteger(h.at) ? Number(h.at) : undefined),
+				...redo?.data,
+			};
+		});
 	if (!hs.length) error(400, "nothing highlighted");
 	const setup = collectSetup(b);
 	if (!(LEARNABLE as readonly string[]).includes(setup.lang)) error(400, "unknown language");
@@ -59,10 +73,11 @@ async function fill(u: ReturnType<typeof learner>, b: Record<string, unknown>, d
 	);
 	const out = fresh.map((it, i) => ({ ...it, id: kept.ids[i] }));
 	for (const it of items) {
-		const id = of(it.n)?.id;
-		if (!id) continue;
-		const done = await refileCollected(u, { id: kept.readingId, tutorLanguage }, id, it);
-		if (done) out.push({ ...it, id, scopes: done.scopes });
+		const h = of(it.n);
+		if (!h?.id || h.keep !== it.phrase) continue;
+		const id = h.id;
+		const done = await refileCollected(u, { id: kept.readingId, tutorLanguage }, id, it, h.existing);
+		if (done) out.push({ ...it, id, ...done });
 	}
 	return { body: { readingId: kept.readingId, items: out } };
 }

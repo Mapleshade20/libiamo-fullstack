@@ -421,7 +421,15 @@ export function readCollectCall(
 	}
 	// The page sets each paragraph ("\n\n") apart and runs single lines together.
 	const filled = items.length
-		? items.flatMap((it) => [`${text(it.phrase)}: ${text(it.meaning)}`, text(it.why), unmark(text(it.example)).text].filter(Boolean)).join("\n\n")
+		? items
+				.flatMap((it) =>
+					[
+						`${text(it.phrase)}: ${text(it.meaning)}`,
+						text(it.why),
+						...(Array.isArray(it.examples) ? it.examples : [it.example]).map((e: unknown) => unmark(text(e)).text),
+					].filter(Boolean),
+				)
+				.join("\n\n")
 		: (c.output ?? "");
 	return {
 		label: marked.length === 1 ? "Highlighted 1" : `Highlighted ${marked.length}`,

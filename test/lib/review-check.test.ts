@@ -33,7 +33,7 @@ test("reuse finds worked-out phrases in a new text, whatever the case or quotes"
 	);
 });
 
-test("an entry's cards: its own sentence first, then examples; a collected one in the sentence it was read in", async () => {
+test("own cards start with the revised sentence; collected cards use the reading only without a usable example", async () => {
 	const { noteFaces } = await import("#lib/review/faces.ts");
 	const own = noteFaces({
 		kind: "own",
@@ -56,6 +56,7 @@ test("an entry's cards: its own sentence first, then examples; a collected one i
 		gloss: "offering a view",
 		sentence: "For what it's worth, I agree.",
 		marked: "For what it's worth",
+		examples: [{ t: "A sentence missing the phrase." }],
 	});
 	assert.equal(read[0].answer, "For what it's worth");
 	assert.equal(read[0].cue, "offering a view");
@@ -63,6 +64,21 @@ test("an entry's cards: its own sentence first, then examples; a collected one i
 	assert.deepEqual(noteFaces({ kind: "collected", phrase: "slow burn", gloss: "a slow romance" }), [
 		{ text: "slow burn", answer: "slow burn", cue: "a slow romance" },
 	]);
+});
+
+test("collected cards rotate only through usable examples, even when the reading also has a blank", async () => {
+	const { noteFaces, faceAt } = await import("#lib/review/faces.ts");
+	const faces = noteFaces({
+		kind: "collected",
+		phrase: "take off",
+		sentence: "His career took off.",
+		marked: "took off",
+		examples: [{ t: "My plane takes off at noon.", span: "takes off" }, { t: "Not usable." }, { t: "We take off tomorrow." }],
+	});
+	assert.deepEqual(
+		[0, 1, 2].map((reps) => faceAt(faces, reps).answer),
+		["takes off", "take off", "takes off"],
+	);
 });
 
 test("a phrase in pieces is one blank from the first piece to the last, with the words between them given", async () => {

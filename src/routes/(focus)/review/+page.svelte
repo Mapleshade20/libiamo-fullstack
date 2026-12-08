@@ -42,7 +42,10 @@ const item = $derived.by(() => {
 	void v;
 	return sitting.current;
 });
-const card = $derived(item?.card);
+const card = $derived.by(() => {
+	void v;
+	return item?.card;
+});
 $effect(() => {
 	void item;
 	shownAt = Date.now();
@@ -70,15 +73,19 @@ const LABEL: Record<Rating, string> = { again: "rvAgain", hard: "rvHard", good: 
 // Their answer against the one they settled on, in place: words, and within a word they nearly had, letters.
 const diff = $derived.by(() => {
 	if (!shown || !card || !shown.given.trim() || shown.verdict === "exact") return null;
-	const words = diffWords(shown.given.trim(), card.answer, { ignoreCase: true });
-	const out: { value: string; added?: boolean; removed?: boolean; inWord?: boolean }[] = [];
+	const words = diffWords(shown.given.trim(), card.face.answer, { ignoreCase: true });
+	const out: { value: string; added?: boolean; removed?: boolean }[] = [];
 	for (let i = 0; i < words.length; i++) {
 		const a = words[i];
 		const b = words[i + 1];
 		if (a.removed && b?.added && /^\S+$/.test(a.value.trim()) && /^\S+$/.test(b.value.trim()) && near(a.value.trim(), b.value.trim())) {
-			out.push(...diffChars(a.value, b.value, { ignoreCase: true }).map((c) => ({ ...c, inWord: true })));
+			out.push(...diffChars(a.value, b.value, { ignoreCase: true }));
 			i++;
-		} else out.push(a);
+		} else {
+			out.push(a);
+			// Separate a whole-word replacement, never the letters of a spelling correction.
+			if (a.removed && b?.added && !/\s$/.test(a.value) && !/^\s/.test(b.value)) out.push({ value: " " });
+		}
 	}
 	return out;
 });
@@ -98,7 +105,7 @@ async function focusNow() {
 const firstRight = new Map<string, boolean>();
 function check(text: string) {
 	if (!card) return;
-	shown = { given: text, verdict: verdictOf(card, text) };
+	shown = { given: text, verdict: verdictOf({ kind: card.kind, answer: card.face.answer }, text) };
 	if (!firstRight.has(card.id)) firstRight.set(card.id, shown.verdict === "exact" || shown.verdict === "close");
 	focusNow();
 }
@@ -174,21 +181,18 @@ onMount(() => {
 {#snippet asked()}
 	{#if diff}
 		<span class="part"
-			>{#each diff as p, i}
+			>{#each diff as p}
 				{#if p.added}
 					<ins>{p.value}</ins>
 				{:else if p.removed}
 					<del>{p.value}</del>
-					{#if diff[i + 1]?.added && !p.inWord && !/\s$/.test(p.value)}
-						{" "}
-					{/if}
 				{:else}
 					{p.value}
 				{/if}
 			{/each}</span
 		>
 	{:else}
-		<span class="part" class:ok={shown?.verdict === "exact"}>{card?.answer}</span>
+		<span class="part" class:ok={shown?.verdict === "exact"}>{card?.face.answer}</span>
 	{/if}
 {/snippet}
 
@@ -219,7 +223,7 @@ onMount(() => {
 				<ul class="went">
 					{#each sitting.done as it (it.card.id)}
 						<li>
-							<span class="said" lang={app.lang}>{it.card.answer}</span>
+							<span class="said" lang={app.lang}>{it.card.face.answer}</span>
 							<span class="trail" role="img" aria-label={it.ratings.map((r) => tx(LABEL[r])).join(", ")}>
 								{#each it.ratings as r}
 									<span class="tipped" use:tip={tx(LABEL[r])}><RateMark rating={r} /></span>
@@ -233,7 +237,7 @@ onMount(() => {
 		{:else if card}
 			{#key item}
 				<section class="study" class:in={reviewed > 0} aria-live="polite">
-					<div class="face"><ReviewFace face={card} lang={app.lang} asked={shown ? asked : undefined} /></div>
+					<div class="face"><ReviewFace face={card.face} lang={app.lang} asked={shown ? asked : undefined} /></div>
 					{#if shown}
 						{#if card.why}
 							<div class="back"><p class="why">{card.why}</p></div>
@@ -262,7 +266,7 @@ onMount(() => {
 									type="button"
 									use:tip={tx("rvHint")}
 									onclick={() => {
-										placeholder = hintOf(card.answer, card.given);
+										placeholder = hintOf(card.face.answer, card.face.given);
 										input?.focus();
 									}}
 								>

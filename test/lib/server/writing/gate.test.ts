@@ -4,7 +4,7 @@ import type { Choice } from "#lib/server/llm/decide.ts";
 import { matchExplained } from "#lib/server/notebook/collect.ts";
 import { judge, precheck } from "#lib/server/writing/gate.ts";
 
-const item = (n: number, phrase: string) => ({ n, phrase, meaning: "", register: "neutral" as const, why: "", example: "" });
+const item = (n: number, phrase: string) => ({ n, phrase, meaning: "", register: "neutral" as const, why: "", examples: [] });
 
 test("answers come back under the page's own highlight numbers", () => {
 	// The page's third highlight is the only one asked; the prompt numbers it 1.

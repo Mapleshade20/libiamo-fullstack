@@ -19,8 +19,9 @@ import { REGISTERS, type Register } from "#lib/constants.ts";
 import { tx } from "#lib/i18n/tx.ts";
 import { changeNote, due, noteById, notebook, removeNotes } from "#lib/notebook/notebook.remote.ts";
 import { lang, noteNow } from "#lib/notebook/notebook.svelte.ts";
+import { sourceExcerpt } from "#lib/notebook/source.ts";
 import type { Example } from "#lib/notebook/types.ts";
-import { around, faceAt, fixedPart, noteFaces } from "#lib/review/faces.ts";
+import { around, exampleBlank, faceAt, fixedPart, noteFaces } from "#lib/review/faces.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 
@@ -46,7 +47,7 @@ const REG: Record<string, string> = {
 };
 const when = $derived(n ? (n.due ? tx("noteDueNow") : n.next === 1 ? tx("noteDueTomorrow") : tx("noteDueIn", { n: n.next ?? 1 })) : "");
 const key = (phrase: string) => fixedPart(phrase);
-const read = $derived(n?.sentence ? around(n.sentence, n.marked ?? n.phrase, n.markedAt) : null);
+const read = $derived(n?.sentence ? sourceExcerpt(n.sentence, n.marked ?? n.phrase, n.markedAt?.[0]) : null);
 const settled = $derived(n?.final ? around(n.final, n.marked || key(n.phrase), n.marked ? n.markedAt : undefined) : null);
 
 let deleting = $state(false);
@@ -170,7 +171,7 @@ $effect(() => {
 			{#if n.examples?.length}
 				<ul class="examples" aria-label={tx("noteExamples")}>
 					{#each n.examples as e}
-						{@const m = (e.span && around(e.t, e.span, e.at)) || around(e.t, key(n.phrase))}
+						{@const m = exampleBlank(e, key(n.phrase))}
 						<li>
 							<p class="t" lang={app.lang}>
 								{#if m}
@@ -211,7 +212,9 @@ $effect(() => {
 				</div>
 			{/if}
 			<p class="where">
-				{#if n.whereHref}
+				{#if n.from === "collected" && n.whereHref}
+					<a href={n.whereHref}>{tx("nbFromRead", { where: tx("nbSomethingRead") })}</a>
+				{:else if n.whereHref}
 					{tx(n.from === "own" ? "nbFromOwn" : "nbFromRead", { where: "" })}<a href={n.whereHref}>{n.where}</a>
 				{:else}
 					{tx(n.from === "own" ? "nbFromOwn" : "nbFromRead", { where: n.where || tx("nbSomethingRead") })}

@@ -2,12 +2,22 @@ import { error } from "@sveltejs/kit";
 import { and, asc, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Register, Verdict } from "#lib/constants.ts";
-import type { DueSummary, Example, Note, NotebookGlance, NotebookPage, NoteFrom, NoteRow, ReviewCard } from "#lib/notebook/types.ts";
+import {
+	COLLECT_EXAMPLES,
+	type DueSummary,
+	type Example,
+	type Note,
+	type NotebookGlance,
+	type NotebookPage,
+	type NoteFrom,
+	type NoteRow,
+	type ReviewCard,
+} from "#lib/notebook/types.ts";
 import { around, faceAt, noteFaces } from "#lib/review/faces.ts";
 import type { RatingName } from "#lib/review/types.ts";
 import { db } from "#lib/server/db/index.ts";
 import { note, piece, reading, reviewLog } from "#lib/server/db/schema.ts";
-import { otherScopes } from "#lib/server/notebook/collect.ts";
+import { otherScopes, textKey } from "#lib/server/notebook/collect.ts";
 import { availableAt, LEARN_AHEAD_MS, newCard, preview, queueKind, rate, type StoredCard } from "#lib/server/review/scheduler.ts";
 import { credit, queueEmpty, type WeekLearner, zoneOf } from "#lib/server/week/days.ts";
 import { dayDelta, localDay } from "#lib/time/local-day.ts";
@@ -75,10 +85,7 @@ export type Collected = {
 	meaning: string;
 	register: Register;
 	why: string;
-	example: string;
-	span?: string;
-	/** Where each piece of `span` begins in the example. */
-	at?: number[];
+	examples: Example[];
 	marked: string;
 	/** Where each piece of `marked` begins in `sentence`. */
 	markedAt?: number[];
@@ -96,7 +103,7 @@ export async function addReading(userId: string, text: string, language: string,
 }
 
 /** A phrase already collected from a reading, as the collect page marks it again. */
-export type Kept = Omit<Collected, "span" | "at"> & { id: string };
+export type Kept = Collected & { id: string };
 
 /** One of the learner's readings, as the collect page opens it, with what is still kept from it. */
 export async function readingOf(userId: string, id: string): Promise<{ id: string; passage: string; lang: string; kept: Kept[] } | null> {
@@ -125,7 +132,7 @@ export async function readingOf(userId: string, id: string): Promise<{ id: strin
 		...n,
 		register: (n.register ?? "neutral") as Register,
 		why: n.why ?? "",
-		example: (examples as { t?: string }[])[0]?.t ?? "",
+		examples: Examples.parse(examples),
 		marked: n.marked ?? n.phrase,
 		markedAt: n.markedAt ?? undefined,
 		sentence: n.sentence ?? "",
@@ -186,7 +193,7 @@ export async function fileCollected(
 					meaningLanguage: r.tutorLanguage,
 					register: it.register,
 					why: it.why || null,
-					examples: it.example ? [{ t: it.example, ...(it.span ? { span: it.span, at: it.at } : {}) }] : [],
+					examples: Examples.parse(it.examples),
 					sentence: it.sentence || null,
 					marked: it.marked,
 					markedAt: it.markedAt ?? null,
@@ -227,15 +234,29 @@ export async function refileCollected(
 	r: { id: string; tutorLanguage: string },
 	id: string,
 	it: Omit<Collected, "marked" | "markedAt" | "sentence">,
-): Promise<{ scopes: string[] } | null> {
+	existing?: string[],
+): Promise<{ scopes: string[]; examples: Example[] } | null> {
 	return db.transaction(async (tx) => {
 		const [was] = await tx
-			.select({ phrase: note.phrase, scopes: note.scopes })
+			.select({ phrase: note.phrase, scopes: note.scopes, examples: note.examples })
 			.from(note)
 			.where(and(mine(u.id, id), eq(note.readingId, r.id), eq(note.kind, "collected")))
 			.for("update");
 		if (!was) return null;
 		const scopes = otherScopes(it.phrase, [was.phrase, ...(was.scopes ?? []), ...(it.scopes ?? [])]);
+		let examples = Examples.parse(it.examples);
+		const old = Examples.parse(was.examples);
+		// A top-up from an older tab must not replace examples just completed or edited on another device.
+		if (existing && (it.phrase !== was.phrase || old.length !== existing.length || old.some((e, i) => e.t !== existing[i]))) return null;
+		if (it.phrase === was.phrase && old.length && old.length < COLLECT_EXAMPLES) {
+			// Top up a legacy entry in place. Only add positions to a retained example if the text is identical.
+			const keys = new Set(old.map((e) => textKey(e.t)));
+			const kept = old.map((e) => {
+				const marked = !e.span && examples.find((x) => x.t === e.t && x.span);
+				return marked ? { ...e, span: marked.span, at: marked.at } : e;
+			});
+			examples = [...kept, ...examples.filter((e) => !keys.has(textKey(e.t)))].slice(0, COLLECT_EXAMPLES);
+		}
 		await tx
 			.update(note)
 			.set({
@@ -244,18 +265,19 @@ export async function refileCollected(
 				meaningLanguage: r.tutorLanguage,
 				register: it.register,
 				why: it.why || null,
-				examples: it.example ? [{ t: it.example, ...(it.span ? { span: it.span, at: it.at } : {}) }] : [],
+				examples,
 				scopes: scopes.length ? scopes : null,
 			})
 			.where(eq(note.id, id));
-		return { scopes };
+		return { scopes, examples };
 	});
 }
 
 type Row = typeof note.$inferSelect & { title: string | null };
 const columns = { n: note, title: piece.title };
 
-function faces(r: Row) {
+type NoteRecord = typeof note.$inferSelect;
+function faces(r: NoteRecord) {
 	return noteFaces({
 		kind: r.kind as Note["from"],
 		phrase: r.phrase,
@@ -269,7 +291,7 @@ function faces(r: Row) {
 	});
 }
 /** The face a card shows now: one per review, in turn. */
-const faceOf = (r: Row) => faceAt(faces(r), (r.fsrs as StoredCard).reps);
+const faceOf = (r: NoteRecord, card = r.fsrs as StoredCard) => faceAt(faces(r), card.reps);
 
 /** An entry as its row in the list shows it: the phrase, its meaning, where it came from, and when it is asked next. */
 function rowView(r: Pick<Row, "id" | "phrase" | "kind" | "meaning" | "fsrs" | "pieceId" | "title">, now: Date, tz: string): NoteRow {
@@ -293,6 +315,7 @@ function view(r: Row, now: Date, tz: string): Note {
 	const own = r.kind === "own";
 	return {
 		...rowView(r, now, tz),
+		...(!own && r.readingId ? { whereHref: `/collect/${r.readingId}` } : {}),
 		...(r.register ? { register: r.register as Register } : {}),
 		...((own ? r.usage : r.why) ? { usage: (own ? r.usage : r.why) ?? undefined } : {}),
 		examples: Examples.parse(r.examples) as Example[],
@@ -406,7 +429,7 @@ export async function queueOf(u: Learner, language: string, now = new Date()): P
 		const card = r.fsrs as StoredCard;
 		const own = r.kind === "own";
 		return {
-			...faceOf(r),
+			face: faceOf(r),
 			id: r.id,
 			kind: own ? "own" : "collected",
 			where: own ? (r.title ?? "") : "",
@@ -452,6 +475,10 @@ export async function rateNote(
 	return db.transaction(async (tx) => {
 		const [row] = await tx.select().from(note).where(mine(u.id, id)).for("update");
 		if (!row) error(404, "No such entry.");
+		const result = (after: StoredCard, cleared: boolean) => {
+			const queue = queueKind(after);
+			return { queue, outcomes: preview(after, now), ...(queue === "learning" ? { nextFace: faceOf(row, after) } : {}), cleared };
+		};
 		if (requestId) {
 			const [saved] = await tx
 				.select()
@@ -461,7 +488,7 @@ export async function rateNote(
 				// Another device may have rated it since this request committed. Return the current card,
 				// never roll the browser back to a historical queue/outcomes on an idempotent retry.
 				const after = row.fsrs as StoredCard;
-				return { queue: queueKind(after), outcomes: preview(after, now), cleared: await queueEmpty(tx, u.id, row.language, now) };
+				return result(after, await queueEmpty(tx, u.id, row.language, now));
 			}
 		}
 		const before = row.fsrs as StoredCard;
@@ -486,6 +513,6 @@ export async function rateNote(
 		const queue = queueKind(after);
 		const cleared = queue !== "learning" && (await queueEmpty(tx, u.id, row.language, now));
 		if (cleared) await credit(tx, u, "reviewed", row.language, now);
-		return { queue, outcomes: preview(after, now), cleared };
+		return result(after, cleared);
 	});
 }

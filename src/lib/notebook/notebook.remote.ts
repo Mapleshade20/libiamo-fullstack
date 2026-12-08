@@ -83,9 +83,9 @@ export const rate = command(
 		seconds: z.number().int().min(0).max(86_400),
 	}),
 	async ({ id, requestId, rating, verdict, seconds }) => {
-		const r = await rateNote(learner(), id, rating, verdict, seconds, new Date(), requestId);
-		if (r.cleared) await week().refresh();
-		return { queue: r.queue, outcomes: r.outcomes };
+		const { cleared, ...result } = await rateNote(learner(), id, rating, verdict, seconds, new Date(), requestId);
+		if (cleared) await week().refresh();
+		return result;
 	},
 );
 

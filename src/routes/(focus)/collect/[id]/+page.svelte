@@ -19,6 +19,8 @@ import { loadLang, t } from "#lib/i18n/index.svelte.ts";
 import { htmlLang } from "#lib/i18n/langs.ts";
 import { answered, needKey, stopOf } from "#lib/llm/stops.ts";
 import { readingById, removeNotes } from "#lib/notebook/notebook.remote.ts";
+import { sourceOf } from "#lib/notebook/source.ts";
+import { COLLECT_EXAMPLES, type Example } from "#lib/notebook/types.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 
@@ -67,7 +69,7 @@ const passage = SETUP?.passage ?? "";
 const segs = [...new Intl.Segmenter(SETUP?.lang ?? "en", { granularity: "word" }).segment(passage)];
 const SENTENCES = [...new Intl.Segmenter(SETUP?.lang ?? "en", { granularity: "sentence" }).segment(passage)];
 /** `scopes`: the other ways it can be kept, offered under ↻. */
-type Item = { phrase: string; meaning: string; why: string; register: string; example: string; scopes?: string[] };
+type Item = { phrase: string; meaning: string; why: string; register: string; examples: Example[]; scopes?: string[] };
 /**
  * `id`: the notebook entry its phrase is kept as. `earlier`: kept before this visit. `redo`: what it is being filled in
  * again as (what it says stays until the new words come).
@@ -103,7 +105,7 @@ function markedBefore(): Mark[] {
 		if (at < 0 || (k.sentence && at + k.marked.length > from + k.sentence.length)) continue;
 		const [a, b] = [segAt(at), segAt(at + k.marked.length - 1)];
 		if (a < 0 || b < 0 || out.some((m) => m.b >= a && m.a <= b)) continue;
-		const data = { phrase: k.phrase, meaning: k.meaning, why: k.why, register: k.register, example: k.example, scopes: k.scopes };
+		const data = { phrase: k.phrase, meaning: k.meaning, why: k.why, register: k.register, examples: k.examples, scopes: k.scopes };
 		out.push({ n: nextN++, a, b, data, id: k.id, earlier: true, busy: false, failed: false, thread: [] });
 	}
 	return out;
@@ -137,10 +139,7 @@ const forget = (ids: (string | undefined)[]) => {
 };
 /** The sentence a mark is in, and where in it the mark begins. */
 function sentenceOf(m: Mark) {
-	const at = segs[m.a].index;
-	const s = SENTENCES.find((x) => at >= x.index && at < x.index + x.segment.length);
-	const lead = s ? s.segment.length - s.segment.trimStart().length : 0;
-	return { sentence: (s?.segment ?? "").trim(), at: s ? at - s.index - lead : 0 };
+	return sourceOf(passage, SENTENCES, segs[m.a].index, segs[m.b].index + segs[m.b].segment.length);
 }
 /** The tour's phrases go to its sandbox (the server kept the learner's as they were filled in). */
 function store() {
@@ -157,7 +156,7 @@ function store() {
 					meaning: d.meaning,
 					why: d.why,
 					register: d.register,
-					example: d.example,
+					examples: d.examples,
 					marked: textOf(m),
 					sentence: sentenceOf(m).sentence,
 				};
@@ -244,7 +243,16 @@ async function redo(m: Mark, keep: string) {
 			body: JSON.stringify({
 				...SETUP,
 				readingId,
-				highlights: [{ n: m.n, text: textOf(m), ...sentenceOf(m), id: m.id, keep }],
+				highlights: [
+					{
+						n: m.n,
+						text: textOf(m),
+						...sentenceOf(m),
+						id: m.id,
+						keep,
+						existing: keep === m.data.phrase && m.data.examples.length < COLLECT_EXAMPLES ? m.data.examples.map((e) => e.t) : undefined,
+					},
+				],
 				retry: retries + ++redos,
 			}),
 		});
@@ -488,7 +496,9 @@ const cls = (i: number) => {
 									<span class="tag reg">{tx(REG[m.data.register] ?? "regNeutral")}</span>
 									<p>{m.data.meaning}</p>
 									<p class="why">{m.data.why}</p>
-									<p class="ex" lang={SETUP.lang}>{m.data.example}</p>
+									{#each m.data.examples as e}
+										<p class="ex" lang={SETUP.lang}>{e.t}</p>
+									{/each}
 									<div class="thread">
 										{#each m.thread as turn}
 											<div class="q">{turn.q}</div>

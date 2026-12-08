@@ -756,7 +756,7 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 				meaning: "绕远路",
 				register: "neutral",
 				why: "w",
-				example: "e",
+				examples: [{ t: "e" }],
 				marked: "the long way round",
 				sentence: "It was late, so I took the long way round.",
 			},
@@ -797,7 +797,7 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 			meaning: "m",
 			register: "neutral" as const,
 			why: "",
-			example: "",
+			examples: [],
 			marked,
 			sentence,
 		});
@@ -844,7 +844,7 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 				meaning: "coffee",
 				why: "",
 				register: "neutral",
-				example: "",
+				examples: [],
 				scopes: ["café noir", "un café"],
 			},
 		]);
@@ -861,7 +861,7 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 				meaning: "m",
 				register: "neutral",
 				why: "w",
-				example: "They responded to the backlash.",
+				examples: [{ t: "They responded to the backlash." }],
 				marked: "the backlash",
 				markedAt: [38],
 				sentence,
@@ -870,18 +870,43 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 		]);
 		const [id] = kept.ids;
 		const before = await db.select().from(note).where(eq(note.id, id));
+		const topped = await refileCollected(learner, { id: kept.readingId, tutorLanguage: "en" }, id, {
+			phrase: "respond to the backlash",
+			scopes: ["backlash", "backlash for something"],
+			meaning: "m",
+			register: "neutral",
+			why: "w",
+			examples: [{ t: "We should respond to the backlash." }, { t: "They responded to the backlash.", span: "responded to the backlash", at: [5] }],
+		});
+		expect(topped?.examples.map((e) => e.t)).toEqual(["They responded to the backlash.", "We should respond to the backlash."]);
+		expect(topped?.examples[0].at).toEqual([5]);
+		expect((await noteOf(learner, id))?.examples).toEqual(topped?.examples);
+		expect(
+			await refileCollected(
+				learner,
+				{ id: kept.readingId, tutorLanguage: "en" },
+				id,
+				{
+					phrase: "respond to the backlash",
+					meaning: "stale",
+					register: "neutral",
+					why: "w",
+					examples: [],
+				},
+				["They responded to the backlash."],
+			),
+		).toBeNull();
+		expect((await noteOf(learner, id))?.examples).toEqual(topped?.examples);
 		const again = {
 			phrase: "backlash",
 			meaning: "anger",
 			register: "neutral" as const,
 			why: "y",
-			example: "The rule caused a backlash.",
-			span: "backlash",
-			at: [18],
+			examples: [{ t: "The rule caused a backlash.", span: "backlash", at: [18] }, { t: "We faced a backlash." }],
 		};
 		const done = await refileCollected(learner, { id: kept.readingId, tutorLanguage: "en" }, id, { ...again, scopes: ["face a backlash"] });
 		// The way it was kept before comes first among the others, the one it is kept as now is not offered again.
-		expect(done).toEqual({ scopes: ["respond to the backlash", "backlash for something", "face a backlash"] });
+		expect(done).toEqual({ scopes: ["respond to the backlash", "backlash for something", "face a backlash"], examples: again.examples });
 		const [after] = await db.select().from(note).where(eq(note.id, id));
 		expect(after).toMatchObject({
 			phrase: "backlash",
@@ -892,7 +917,8 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 			markedAt: [38],
 			sentence,
 		});
-		expect(after.examples).toEqual([{ t: "The rule caused a backlash.", span: "backlash", at: [18] }]);
+		expect(after.examples).toEqual(again.examples);
+		expect((await readingOf(learner.id, kept.readingId))?.kept[0].examples).toEqual(again.examples);
 		expect(after.fsrs).toEqual(before[0].fsrs);
 		expect((await readingOf(learner.id, kept.readingId))?.kept[0].scopes).toEqual(done?.scopes);
 		// Not another learner's entry, not under another reading, not one no longer kept.
@@ -1307,13 +1333,14 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 				phrase: "hello",
 				meaning: "你好",
 				meaningLanguage: "zh-CN",
-				examples: [],
+				examples: [{ t: "Say hello." }, { t: "She said hello." }],
 				fsrs: newCard(new Date(now.getTime() - 2 * 864e5), "UTC"),
 				due: now,
 			})
 			.returning();
 		const requestId = randomUUID();
 		const first = await rateNote(learner, card.id, "good", "exact", 1, now, requestId);
+		expect(first.nextFace?.text).toBe("She said hello.");
 		const again = await rateNote(learner, card.id, "good", "exact", 1, now, requestId);
 		expect(again).toEqual(first);
 		expect(

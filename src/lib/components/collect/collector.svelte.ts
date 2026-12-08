@@ -3,6 +3,7 @@ import { keepCollected, sandboxed } from "#lib/components/tour/sandbox.svelte.ts
 import type { LEARNABLE } from "#lib/constants.ts";
 import { answered, needKey, stopOf } from "#lib/llm/stops.ts";
 import { removeNotes, startReading } from "#lib/notebook/notebook.remote.ts";
+import type { Example } from "#lib/notebook/types.ts";
 
 /*
  * Phrases kept from something read, wherever it is read (a scenario's situation, later the session's context): each
@@ -21,7 +22,7 @@ export type Kept = {
 	meaning?: string;
 	register?: string;
 	why?: string;
-	example?: string;
+	examples?: Example[];
 	failed?: boolean;
 	/** The notebook entry it is kept as. */
 	id?: string;
@@ -111,7 +112,7 @@ export class Collector {
 			});
 			const { items, readingId: kept } = await answered<{
 				readingId?: string;
-				items: { n: number; id?: string; phrase: string; meaning: string; register: string; why: string; example: string }[];
+				items: { n: number; id?: string; phrase: string; meaning: string; register: string; why: string; examples: Example[] }[];
 			}>(r);
 			if (!this.active()) return;
 			if (kept && kept !== readingId) this.readings.set(block, Promise.resolve(kept));
@@ -131,7 +132,7 @@ export class Collector {
 						meaning: it.meaning,
 						register: it.register,
 						why: it.why,
-						example: it.example,
+						examples: it.examples,
 						failed: false,
 					});
 				else k.failed = true;
@@ -163,7 +164,7 @@ export class Collector {
 					meaning: k.meaning ?? "",
 					why: k.why,
 					register: k.register,
-					example: k.example,
+					examples: k.examples,
 					marked: k.marked,
 					sentence: k.sentence,
 				})),

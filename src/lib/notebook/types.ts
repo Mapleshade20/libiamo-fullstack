@@ -4,6 +4,9 @@ import type { QueueKind, RatingName } from "#lib/review/types.ts";
 
 /* The notebook as the pages see it (server/notebook/notes.ts). */
 
+/** Generated for a collected phrase; not a cap on examples the learner can keep or edit. */
+export const COLLECT_EXAMPLES = 2;
+
 /** An example: the sentence, its translation, the words in it that are the phrase (`span`) and where they begin (`at`). */
 export type Example = { t: string; n?: string; span?: string; at?: number[] };
 
@@ -51,7 +54,8 @@ export type Note = NoteRow & {
 /** What a rating would do: the label its button shows, and when the card comes back if it stays in the sitting. */
 export type Outcome = { label: string; stays: boolean; inMs: number };
 /** A card in a review sitting. */
-export type ReviewCard = Face & {
+export type ReviewCard = {
+	face: Face;
 	id: string;
 	kind: "own" | "collected";
 	where: string;
