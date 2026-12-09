@@ -73,6 +73,7 @@ import { learnerCaller } from "#lib/server/llm/callers.ts";
 import { pruneCalls, writeRecord } from "#lib/server/llm/records.ts";
 import {
 	addReading,
+	deleteNotes,
 	editNote,
 	fileCollected,
 	NOTEBOOK_PAGE,
@@ -83,6 +84,7 @@ import {
 	rateNote,
 	readingFor,
 	readingOf,
+	refileCollected,
 } from "#lib/server/notebook/notes.ts";
 import { newCard } from "#lib/server/review/scheduler.ts";
 import {
@@ -754,7 +756,7 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 				meaning: "绕远路",
 				register: "neutral",
 				why: "w",
-				example: "e",
+				examples: [{ t: "e" }],
 				marked: "the long way round",
 				sentence: "It was late, so I took the long way round.",
 			},
@@ -795,7 +797,7 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 			meaning: "m",
 			register: "neutral" as const,
 			why: "",
-			example: "",
+			examples: [],
 			marked,
 			sentence,
 		});
@@ -827,6 +829,105 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 		const twice = await fileCollected(learner, { ...r, id: first.readingId }, [{ ...item("like", "I like how you like it."), markedAt: [15] }]);
 		expect((await readingOf(learner.id, first.readingId))?.kept.find((k) => k.id === twice.ids[0])?.markedAt).toEqual([15]);
 		expect((await noteOf(learner, twice.ids[0]))?.card).toMatchObject({ answer: "like", at: 15 });
+	});
+
+	it("reopens an edited phrase without offering its new wording a second time", async () => {
+		const r = { text: "Un café noir.", language: "fr", tutorLanguage: "en" };
+		const {
+			readingId,
+			ids: [id],
+		} = await fileCollected(learner, r, [
+			{
+				phrase: "café",
+				marked: "café",
+				sentence: r.text,
+				meaning: "coffee",
+				why: "",
+				register: "neutral",
+				examples: [],
+				scopes: ["café noir", "un café"],
+			},
+		]);
+		await editNote(learner, id, { phrase: "café noir", gloss: "black coffee", usage: "", register: null, examples: [] });
+		expect((await readingOf(learner.id, readingId))?.kept).toMatchObject([{ id, phrase: "café noir", scopes: ["un café"] }]);
+	});
+
+	it("fills a collected entry in again as another way to keep it, where it is, offering the way it was kept before", async () => {
+		const sentence = "I am not saying the way she responded to the backlash for it was okay.";
+		const r = { text: sentence, language: "en", tutorLanguage: "zh-CN" };
+		const kept = await fileCollected(learner, r, [
+			{
+				phrase: "respond to the backlash",
+				meaning: "m",
+				register: "neutral",
+				why: "w",
+				examples: [{ t: "They responded to the backlash." }],
+				marked: "the backlash",
+				markedAt: [38],
+				sentence,
+				scopes: ["backlash", "backlash for something"],
+			},
+		]);
+		const [id] = kept.ids;
+		const before = await db.select().from(note).where(eq(note.id, id));
+		const topped = await refileCollected(learner, { id: kept.readingId, tutorLanguage: "en" }, id, {
+			phrase: "respond to the backlash",
+			scopes: ["backlash", "backlash for something"],
+			meaning: "m",
+			register: "neutral",
+			why: "w",
+			examples: [{ t: "We should respond to the backlash." }, { t: "They responded to the backlash.", span: "responded to the backlash", at: [5] }],
+		});
+		expect(topped?.examples.map((e) => e.t)).toEqual(["They responded to the backlash.", "We should respond to the backlash."]);
+		expect(topped?.examples[0].at).toEqual([5]);
+		expect((await noteOf(learner, id))?.examples).toEqual(topped?.examples);
+		expect(
+			await refileCollected(
+				learner,
+				{ id: kept.readingId, tutorLanguage: "en" },
+				id,
+				{
+					phrase: "respond to the backlash",
+					meaning: "stale",
+					register: "neutral",
+					why: "w",
+					examples: [],
+				},
+				["They responded to the backlash."],
+			),
+		).toBeNull();
+		expect((await noteOf(learner, id))?.examples).toEqual(topped?.examples);
+		const again = {
+			phrase: "backlash",
+			meaning: "anger",
+			register: "neutral" as const,
+			why: "y",
+			examples: [{ t: "The rule caused a backlash.", span: "backlash", at: [18] }, { t: "We faced a backlash." }],
+		};
+		const done = await refileCollected(learner, { id: kept.readingId, tutorLanguage: "en" }, id, { ...again, scopes: ["face a backlash"] });
+		// The way it was kept before comes first among the others, the one it is kept as now is not offered again.
+		expect(done).toEqual({ scopes: ["respond to the backlash", "backlash for something", "face a backlash"], examples: again.examples });
+		const [after] = await db.select().from(note).where(eq(note.id, id));
+		expect(after).toMatchObject({
+			phrase: "backlash",
+			meaning: "anger",
+			meaningLanguage: "en",
+			why: "y",
+			marked: "the backlash",
+			markedAt: [38],
+			sentence,
+		});
+		expect(after.examples).toEqual(again.examples);
+		expect((await readingOf(learner.id, kept.readingId))?.kept[0].examples).toEqual(again.examples);
+		expect(after.fsrs).toEqual(before[0].fsrs);
+		expect((await readingOf(learner.id, kept.readingId))?.kept[0].scopes).toEqual(done?.scopes);
+		// Not another learner's entry, not under another reading, not one no longer kept.
+		expect(await refileCollected({ ...learner, id: "other" }, { id: kept.readingId, tutorLanguage: "en" }, id, again)).toBeNull();
+		const elsewhere = await fileCollected(learner, r, []);
+		expect(await refileCollected(learner, { id: elsewhere.readingId, tutorLanguage: "en" }, id, again)).toBeNull();
+		await deleteNotes(learner, [id]);
+		expect(await refileCollected(learner, { id: kept.readingId, tutorLanguage: "en" }, id, again)).toBeNull();
+		expect((await db.select().from(note).where(eq(note.id, id)))[0].phrase).toBe("backlash");
 	});
 
 	it("refuses a first save if its displayed source was replaced", async () => {
@@ -1232,13 +1333,14 @@ describe.skipIf(!config.url)("rebuild boundaries on PostgreSQL", () => {
 				phrase: "hello",
 				meaning: "你好",
 				meaningLanguage: "zh-CN",
-				examples: [],
+				examples: [{ t: "Say hello." }, { t: "She said hello." }],
 				fsrs: newCard(new Date(now.getTime() - 2 * 864e5), "UTC"),
 				due: now,
 			})
 			.returning();
 		const requestId = randomUUID();
 		const first = await rateNote(learner, card.id, "good", "exact", 1, now, requestId);
+		expect(first.nextFace?.text).toBe("She said hello.");
 		const again = await rateNote(learner, card.id, "good", "exact", 1, now, requestId);
 		expect(again).toEqual(first);
 		expect(

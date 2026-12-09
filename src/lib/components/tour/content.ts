@@ -106,7 +106,7 @@ export const CONTENT: Record<string, TourContent> = {
 			meaning: pick({ en: "Surprised you when you weren't ready for it.", "zh-CN": "在你毫无防备时让你吃了一惊。" }),
 			register: "casual",
 			why: pick({ en: "Fits reactions to a story or news: friendly, not dramatic.", "zh-CN": "适合说对故事或消息的反应：亲切、不夸张。" }),
-			example: "The ending caught me off guard, in the best way.",
+			examples: [{ t: "The ending caught me off guard, in the best way." }, { t: "His question caught us off guard.", span: "caught … off guard" }],
 			lang: "en",
 			at: now,
 			sentence: "Honestly, the finale caught me off guard.",

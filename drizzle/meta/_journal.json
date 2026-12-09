@@ -15,6 +15,13 @@
       "when": 1795502825363,
       "tag": "0001_collect_records",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796714536928,
+      "tag": "0002_collect_scopes",
+      "breakpoints": true
     }
   ]
 }

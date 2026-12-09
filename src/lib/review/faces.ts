@@ -1,3 +1,4 @@
+import { sourceExcerpt } from "#lib/notebook/source.ts";
 import type { Example } from "#lib/notebook/types.ts";
 
 /*
@@ -38,7 +39,7 @@ const spaced = (c = "") =>
  * longer there, is looked for as whole words ("over" is not the end of "leftover"), and failing that anywhere. Found
  * in the sentence as written (never a lowercased copy, whose letters can be more: "İ").
  */
-export function spanRanges(text: string, span: string, at: readonly number[] = []): [number, number][] | null {
+export function spanRanges(text: string, span: string, at: readonly number[] = [], onlyWhole = false): [number, number][] | null {
 	const pieces = span.split(/\s*…\s*/).filter(Boolean);
 	const whole = (i: number, n: number) => !(spaced(text[i - 1]) && spaced(text[i])) && !(spaced(text[i + n - 1]) && spaced(text[i + n]));
 	const find = (words: boolean) => {
@@ -63,15 +64,15 @@ export function spanRanges(text: string, span: string, at: readonly number[] = [
 		}
 		return out.length ? out : null;
 	};
-	return find(true) ?? find(false);
+	return find(true) ?? (onlyWhole ? null : find(false));
 }
 
 /**
  * A sentence split around the words that matter in it, for marking or blanking them; null when they are not in it. A
  * span in pieces ("framed … as") is the stretch from the first to the last, with the words between them `given`.
  */
-export function around(text: string, part: string, at?: readonly number[]) {
-	const r = spanRanges(text, part, at);
+export function around(text: string, part: string, at?: readonly number[], onlyWhole = false) {
+	const r = spanRanges(text, part, at, onlyWhole);
 	if (!r) return null;
 	const [from, to] = [r[0][0], r[r.length - 1][1]];
 	const given = r.slice(1).map(([at], i) => text.slice(r[i][1], at).trim());
@@ -132,9 +133,12 @@ export function facesOf(n: {
 	return out;
 }
 
+/** Never infer a missing mark from inside another word (e.g. "get" inside "gets"). */
+export const exampleBlank = (e: Example, key: string) => (e.span && around(e.t, e.span, e.at, true)) || around(e.t, key, undefined, true);
+
 /** An example's card: the words it marks as the phrase (`span`), else the phrase's fixed words; none when neither is in it. */
 function exampleFace(e: Example, key: string, gloss?: string): Face[] {
-	const at = (e.span && around(e.t, e.span, e.at)) || around(e.t, key);
+	const at = exampleBlank(e, key);
 	return at ? [{ text: e.t, ...asked(at), cue: e.n || gloss }] : [];
 }
 
@@ -143,8 +147,8 @@ export const faceAt = (faces: Face[], reps = 0) => faces[reps % faces.length];
 
 /**
  * Every card an entry gets, in the order review asks them (a card's review count picks one, so later reviews move on).
- * Own: as `facesOf`. Collected: the sentence it was read in with the highlighted words blanked, cued by what it means,
- * then its examples. An entry whose phrase is in none of them is asked bare: what it means, the phrase to recall.
+ * Own: as `facesOf`. Collected: practise the phrase in its examples; the reading is its source, not a prompt to
+ * memorise. Ask the highlighted sentence only without a usable example, then the bare phrase as a last resort.
  */
 export function noteFaces(n: {
 	kind: "own" | "collected";
@@ -160,9 +164,11 @@ export function noteFaces(n: {
 	let out: Face[];
 	if (n.kind === "own") out = facesOf(n);
 	else {
-		const read = n.sentence && n.marked ? around(n.sentence, n.marked, n.markedAt) : null;
-		out = read && n.sentence ? [{ text: n.sentence, ...asked(read), cue: n.gloss }] : [];
-		for (const e of n.examples ?? []) out.push(...exampleFace(e, fixedPart(n.phrase), n.gloss));
+		out = (n.examples ?? []).flatMap((e) => exampleFace(e, fixedPart(n.phrase), n.gloss));
+		if (!out.length && n.sentence && n.marked) {
+			const read = sourceExcerpt(n.sentence, n.marked, n.markedAt?.[0]);
+			if (read) out.push({ text: read.before + read.part + read.after, ...asked(read), cue: n.gloss });
+		}
 	}
 	return out.length ? out : [{ text: n.phrase, answer: n.phrase, cue: n.gloss }];
 }

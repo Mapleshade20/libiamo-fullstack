@@ -472,8 +472,14 @@ rate-limit table and every environment list describe what exists.
 - **Notes.** Filed when a piece's notes call lands (`fileNotes` → `fileOwn`, once per piece, in the transaction that
   writes `piece.learned`), and as each collected highlight is filled in (`/api/collect/explain` keeps the reading once
   and an entry per phrase; a mark undone or changed takes its entry away). New entries are due from the next local day.
-  Which face a card shows is its review count over its faces (`noteFaces`: own sentence, then examples; a collected
-  one's sentence, then its example; bare when the phrase is in none).
+  The review count selects the face, including when a card returns in the same sitting. Own entries start with the
+  revised sentence, then use examples. Collecting asks for two distinct examples in the same sense and register,
+  in different settings where the expression belongs. Explaining a legacy entry again as the same phrase keeps its example and fills out the pair without
+  resetting review. Collected entries use their examples; the highlighted source is a fallback only
+  when no example can be blanked. Collection asks once for missing marks, accepting only insertions into the same
+  example. A long source is shown as an excerpt around the highlight (the full reading is linked); display clipping
+  does not change the stored source that anchors and deduplicates the note. Both kinds ask the bare phrase when no
+  sentence can be used.
 - **Review.** ts-fsrs 6 with FSRS-6, not the package's FSRS-7 default: FSRS-7's first intervals are far longer (a first
   Easy almost two months, Good-Good five days) and its model overrides the learning steps, which breaks "an empty
   queue is the day done"; the review log keeps every rating with the card before and after, so a later move to FSRS-7

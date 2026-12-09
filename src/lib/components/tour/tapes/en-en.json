@@ -80,7 +80,7 @@
 		"key": "/api/collect/explain",
 		"body": "{\"passage\":\"Honestly, the finale caught me off guard. I went in expecting a tidy ending, and instead it left me staring at the ceiling for an hour. The author knows how to land a punch without making a fuss about it.\",\"lang\":\"en\",\"native\":\"zh-CN\",\"feedback\":\"target\",\"model\":\"haiku\",\"highlights\":[{\"n\":1,\"text\":\"caught me off guard\",\"a\":7,\"b\":13}],\"retry\":0}",
 		"status": 200,
-		"reply": "{\"items\":[{\"n\":1,\"phrase\":\"catch someone off guard\",\"meaning\":\"surprise someone when they are not prepared\",\"register\":\"neutral\",\"why\":\"Instead of the plain \\\"surprise me,\\\" this implies you had no defences up and were unready, as if ambushed, which a learner would not naturally convey with \\\"surprise.\\\"\",\"example\":\"The sudden rain caught us off guard, so we had no umbrellas.\",\"span\":\"caught us off guard\"}]}",
+		"reply": "{\"items\":[{\"n\":1,\"phrase\":\"catch someone off guard\",\"meaning\":\"surprise someone when they are not prepared\",\"register\":\"neutral\",\"why\":\"Instead of the plain \\\"surprise me,\\\" this implies you had no defences up and were unready, as if ambushed, which a learner would not naturally convey with \\\"surprise.\\\"\",\"examples\":[{\"t\":\"The sudden rain caught us off guard, so we had no umbrellas.\",\"span\":\"caught us off guard\"}]}]}",
 		"ms": 9
 	}
 ]
